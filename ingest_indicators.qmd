@@ -520,12 +520,13 @@ system(glue("
 # (OM_STORE=r2 once the S3 bucket is frozen), lists what would go unless PMTILES_PUBLISH=1, and never deletes.
 # until 2026-12 this chunk put the file at the ROOT of the S3 bucket with an S3 client package. that bucket is being
 # retired, and the bucket root is neither published by om-publish.sh nor served by the storage Worker, so the file
-# needs a prefix the Worker serves: name it in PMTILES_PREFIX (a folder under indicators/, for example).
+# needs a prefix the Worker serves: indicators/legacy (where the 2025 file was copied on 2026-12-03 and where
+# ../apps/indicators/app.R reads it), or another one named in PMTILES_PREFIX.
 source("R/om_storage.R")
 
-pmt_prefix <- Sys.getenv("PMTILES_PREFIX")
+pmt_prefix <- Sys.getenv("PMTILES_PREFIX", "indicators/legacy")
 pmt_really <- Sys.getenv("PMTILES_PUBLISH") == "1"
-stopifnot("set PMTILES_PREFIX to the bucket prefix the PMTiles is published under" = nzchar(pmt_prefix))
+stopifnot("PMTILES_PREFIX is the bucket prefix the PMTiles is published under" = nzchar(pmt_prefix))
 
 rc <- system2(om_publish_path(), om_publish_args(data_pmt, pmt_prefix, really = pmt_really))
 stopifnot(rc == 0)

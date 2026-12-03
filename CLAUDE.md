@@ -51,10 +51,10 @@ on an archived one.
     `/share/private/`). Writes are skipped if the table already exists.
   - `indicators.pmtiles` via `tippecanoe` then `pmtiles convert` (both from Homebrew), published through
     `../platform/scripts/om-publish.sh` (`om_publish_path()`, `om_publish_args()`) to the prefix named in
-    `PMTILES_PREFIX`: a dry run unless `PMTILES_PUBLISH=1`. Until 2026-12 the chunk put the file at the ROOT of the
-    S3 bucket with the `aws.s3` package; the root is neither published by om-publish.sh nor served by the storage
-    Worker (`https://storage.oceanmetrics.io/indicators.pmtiles` is a 404), so the file has no public URL off S3
-    until it is published under a served prefix and `../apps/indicators/app.R` is pointed at it.
+    `PMTILES_PREFIX` (default `indicators/legacy`): a dry run unless `PMTILES_PUBLISH=1`. Until 2026-12 the chunk
+    put the file at the ROOT of the S3 bucket with the `aws.s3` package; the root is neither published by
+    om-publish.sh nor served by the storage Worker, so on 2026-12-03 the file was copied to
+    `https://storage.oceanmetrics.io/indicators/legacy/indicators.pmtiles`, where `../apps/indicators/app.R` reads it.
 
   Intermediate files (`fid.geojson`, `data_long.csv`, `data_wide.csv`, `layers.csv`, the `.mbtiles` and
   `.pmtiles`) are written next to the raw data on Google Drive, not into this repo. A `stop_eval` chunk
