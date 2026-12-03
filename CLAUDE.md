@@ -100,6 +100,11 @@ earlier prompts and outcomes for this repo.
   score, composite, `cells_to_raster`, STAC builders, `eov_cog_write` = the one COG writer, nearest overviews for every GeoTIFF, `eov_cog_assets` = the atlas pipeline's `cog-assets` step); `tests/testthat/test-eov_share.R` asserts them on synthetic
   fixtures. Change a rule there and in its test in the same commit; run
   `Rscript -e 'testthat::test_dir("tests/testthat")'` before rendering.
+- The STAC builders write stac-sdm 1.1.0 (`https://oceanmetrics.io/stac-sdm/v1.1.0/schema.json`, `.eov_sdm_schema`):
+  `sdm:env_datetime` is `[start, end]` (`eov_env_datetime()`, never one date), and only the Collection, which holds
+  `cube:dimensions`, declares the datacube extension (an Item is one cell of that cube, `atlas:dims`). The tests write
+  the 16 Items and the Collection and judge each with `stacsdm4r::sdm_validate()` (skipped when `stacsdm4r` is not
+  installed: install it before changing a builder). The 16 Items published before 2026-12-03 were invalid on both counts.
 - Diagrams: edit `diagrams/*.mmd`, run `libs/render_diagrams.sh` (uses `node_modules/.bin/mmdc` or `mmdc` on the
   PATH), commit the `.svg`. The zoom viewer is `libs/diagram.js`, included by `libs/diagram-head.html`.
 - Quick check: `EOV_TEST_N=40 EOV_VERIFY_N=3 quarto render aquamaps_eov.qmd`. Commit the re-rendered

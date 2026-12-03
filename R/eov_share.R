@@ -675,6 +675,23 @@ eov_weights_table <- function(scheme = c("ohi", "mst_v1")) {
 
 .eov_cog_type <- "image/tiff; application=geotiff; profile=cloud-optimized"
 
+# the stac-sdm identifier every Item and the Collection name (1.1.0, released 2026-12-03)
+.eov_sdm_schema <- "https://oceanmetrics.io/stac-sdm/v1.1.0/schema.json"
+
+#' `sdm:env_datetime` of the product: the period of the environmental data behind the models
+#'
+#' AquaMaps Version 10/2019. stac-sdm asks for `[start, end]`, two RFC 3339 date-times
+#' (or nulls), never one date: the string `"2019-10"` made all 16 published Items invalid.
+#'
+#' @param month `YYYY-MM`
+#' @return character(2): the first and the last second of the month, UTC
+eov_env_datetime <- function(month = "2019-10") {
+  stopifnot(length(month) == 1, grepl("^[0-9]{4}-(0[1-9]|1[0-2])$", month))
+  first <- as.Date(paste0(month, "-01"))
+  last  <- seq(first, by = "month", length.out = 2)[2] - 1
+  c(paste0(format(first), "T00:00:00Z"), paste0(format(last), "T23:59:59Z"))
+}
+
 #' STAC Collection of the AquaMaps EOV product
 #'
 #' Field names follow the plan D4 / the atlas conventions: `atlas:flower` on the
@@ -726,7 +743,7 @@ stac_collection_eov <- function(
       type           = "Collection",
       stac_version   = "1.1.0",
       stac_extensions = I(c(
-        "https://marinesensitivity.github.io/stac-sdm/v1.0.0/schema.json",
+        .eov_sdm_schema,
         "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
         "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
         "https://stac-extensions.github.io/table/v1.2.0/schema.json",
@@ -836,7 +853,10 @@ eov_cell_species_field <- function() {
 #' STAC Item of one EOV x metric layer
 #'
 #' `atlas:bidx|rescale|colormap` live on the asset; `atlas:value_range`,
-#' `atlas:dims` and `atlas:metric` on the properties.
+#' `atlas:dims` and `atlas:metric` on the properties. An Item is one cell of the
+#' Collection's cube (`atlas:dims`), not a cube: it carries no `cube:dimensions`, so it
+#' does not declare the datacube extension (the Collection does). `sdm:env_datetime` is
+#' [eov_env_datetime()]. What this writes passes stac-sdm 1.1.0 as it is.
 #'
 #' @param eov one of [eov_levels()]
 #' @param metric "risk" or "share"
@@ -865,7 +885,7 @@ stac_item_eov <- function(
       start_datetime = "2019-10-01T00:00:00Z",
       end_datetime   = "2019-10-01T00:00:00Z",
       version        = version,
-      `sdm:env_datetime` = "2019-10"),
+      `sdm:env_datetime` = I(eov_env_datetime())),
     .eov_sdm_core(),
     list(
       `atlas:dims`        = list(eov = eov, metric = metric),
@@ -886,10 +906,9 @@ stac_item_eov <- function(
     type            = "Feature",
     stac_version    = "1.1.0",
     stac_extensions = I(c(
-      "https://marinesensitivity.github.io/stac-sdm/v1.0.0/schema.json",
+      .eov_sdm_schema,
       "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
-      "https://stac-extensions.github.io/version/v1.2.0/schema.json",
-      "https://stac-extensions.github.io/datacube/v2.2.0/schema.json")),
+      "https://stac-extensions.github.io/version/v1.2.0/schema.json")),
     id         = id,
     collection = "aquamaps_eov",
     bbox       = I(c(-180, -90, 180, 90)),

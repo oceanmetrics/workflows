@@ -466,6 +466,74 @@ test_that("stac json: single-value arrays stay arrays, null datetime is explicit
   expect_equal(jc[["atlas:funders"]], list())
 })
 
+# the documents as written to disk: 8 EOV values x 2 metrics, and the collection that links them
+eov_stac_written <- function(dir = tempfile("eov_stac_")) {
+  grid <- expand.grid(eov = eov_levels(), metric = c("risk", "share"), stringsAsFactors = F)
+  ids  <- paste0(grid$eov, "_", grid$metric)
+  items <- vapply(seq_len(nrow(grid)), \(i) write_stac_json(
+    stac_item_eov(grid$eov[i], grid$metric[i], n_taxa = 12L, q99 = 0.5),
+    file.path(dir, "items", paste0(ids[i], ".json"))), "")
+  list(
+    items      = items,
+    collection = write_stac_json(stac_collection_eov(items = ids), file.path(dir, "collection.json")))
+}
+
+test_that("eov_env_datetime: the first and the last second of the month, RFC 3339", {
+  expect_equal(eov_env_datetime(), c("2019-10-01T00:00:00Z", "2019-10-31T23:59:59Z"))
+  expect_equal(eov_env_datetime("2020-02"), c("2020-02-01T00:00:00Z", "2020-02-29T23:59:59Z"))
+  expect_equal(eov_env_datetime("2019-12"), c("2019-12-01T00:00:00Z", "2019-12-31T23:59:59Z"))
+  expect_error(eov_env_datetime("2019-13"))
+  expect_error(eov_env_datetime("2019"))
+  expect_error(eov_env_datetime(c("2019-10", "2019-11")))
+})
+
+# regression: the harvest of 2026-12-03 found the 16 published Items invalid (sdm:env_datetime the
+# string "2019-10"; the datacube extension declared by Items without cube:dimensions), under the
+# stac-sdm 1.0.0 identifier
+test_that("stac regression: 1.1.0 identifier, env_datetime [start, end], datacube only with dimensions", {
+  sdm_id <- "https://oceanmetrics.io/stac-sdm/v1.1.0/schema.json"
+  w <- eov_stac_written()
+  expect_length(w$items, 16)
+  for (f in w$items) {
+    js  <- jsonlite::read_json(f)
+    ext <- unlist(js$stac_extensions)
+    expect_equal(ext[1], sdm_id)
+    expect_false(any(grepl("stac-sdm/v1\\.0\\.0", ext)))
+    expect_equal(js$properties[["sdm:env_datetime"]],
+                 list("2019-10-01T00:00:00Z", "2019-10-31T23:59:59Z"))
+    # an Item is one cell of the cube (atlas:dims): no dimensions, so no datacube declaration
+    expect_false("cube:dimensions" %in% c(names(js), names(js$properties)))
+    expect_false(any(grepl("/datacube/", ext)))
+    expect_equal(names(js$properties[["atlas:dims"]]), c("eov", "metric"))
+  }
+  jc  <- jsonlite::read_json(w$collection)
+  ext <- unlist(jc$stac_extensions)
+  expect_equal(ext[1], sdm_id)
+  expect_false(any(grepl("stac-sdm/v1\\.0\\.0", ext)))
+  # the Collection holds the dimensions and declares the extension
+  expect_true("cube:dimensions" %in% names(jc))
+  expect_equal(sum(grepl("/datacube/", ext)), 1)
+})
+
+test_that("stac regression: every Item and the Collection pass stacsdm4r::sdm_validate", {
+  skip_if_not_installed("stacsdm4r")
+  w <- eov_stac_written()
+  for (f in c(w$items, w$collection)) {
+    r <- stacsdm4r::sdm_validate(f, advice = FALSE)
+    expect_true(r$ok, label = paste(basename(f), paste(r$errors$message, collapse = "; ")))
+    expect_equal(r$schema, "sdm-1.1.0")
+    expect_equal(nrow(r$errors), 0L)
+  }
+  expect_equal(stacsdm4r::sdm_validate(w$items[1], advice = FALSE)$kind, "item")
+  expect_equal(stacsdm4r::sdm_validate(w$collection, advice = FALSE)$kind, "collection")
+  # the check can fail: the Item as it was published is refused, at the field
+  old <- stac_item_eov("fish", "risk")
+  old$properties[["sdm:env_datetime"]] <- "2019-10"
+  r <- stacsdm4r::sdm_validate(write_stac_json(old, tempfile(fileext = ".json")), advice = FALSE)
+  expect_false(r$ok)
+  expect_true(any(grepl("sdm:env_datetime", unlist(r$errors))))
+})
+
 test_that("stac asset: file size and sha256 multihash", {
   f <- tempfile(fileext = ".txt"); writeLines("hello", f)
   a <- stac_asset_file(f, "./x.txt", "text/plain", "x", "metadata")
