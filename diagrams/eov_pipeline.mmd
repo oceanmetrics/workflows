@@ -40,8 +40,8 @@ graph LR
   end
 
   ver["Chunk: verify_stac<br/>EOV_VERIFY_N species<br/>COG vs partition"]:::step
-  up["Chunk: upload<br/>aws s3 sync --delete<br/>EOV_S3=1 only"]:::surface
-  s3[("s3://oceanmetrics.io-public<br/>/atlas/aquamaps_eov/")]:::surface
+  up["Chunk: upload<br/>om-publish.sh, never a delete<br/>EOV_S3=1 only"]:::surface
+  pub[("storage.oceanmetrics.io<br/>/atlas/aquamaps_eov/")]:::surface
 
   spp --> tree --> mapt
   reg --> mapt
@@ -61,7 +61,7 @@ graph LR
   meta --> stac
   parts -.-> ver
   ver -.-> stac
-  stac --> up --> s3
+  stac --> up --> pub
 
   flags["EOV_REDO, EOV_TEST_N, EOV_BATCH_ROWS,<br/>EOV_CELL_SPECIES, EOV_WEIGHTS, EOV_Q, EOV_VERIFY_N, EOV_S3,<br/>MSENS_DERIVED, BUILD_MEMORY_GB, BUILD_THREADS, BUILD_TMP_GB"]:::note
   flags ~~~ in

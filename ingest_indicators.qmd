@@ -60,7 +60,7 @@ flowchart TD
     G --> I[GeoJSON Export]
     I --> J[MBTiles<br/>Vector Tiles]
     J --> K[PMTiles<br/>Web-ready Format]
-    K --> L[S3 Cloud Storage]
+    K --> L[Cloud Storage<br/>storage.oceanmetrics.io]
     L --> M[Web Visualization]
     
     style A fill:#f9f,stroke:#333,stroke-width:2px
@@ -437,7 +437,7 @@ maplibre(
 Vector tiles are an efficient way to serve spatial data for web visualization:
 
 - **MBTiles**: SQLite-based format for storing tiled map data
-- **PMTiles**: Cloud-optimized format that can be served directly from S3
+- **PMTiles**: Cloud-optimized format that can be served directly from object storage (here Cloudflare R2 behind `storage.oceanmetrics.io`)
 - **Tippecanoe**: Tool for creating vector tiles with intelligent simplification
 
 ```{r stop_eval}
@@ -515,46 +515,27 @@ system(glue("
 # 2025/06/05 16:32:38 convert.go:239: Finished in  460.858875ms
 ```
 
-```{r pmtiles_to_s3}
-# [setup s3 bucket](https://oceanmetrics.github.io/workflows/explore_geoarrow.html#setup-s3-aws-bucket)
+```{r pmtiles_to_storage}
+# publish through oceanmetrics/platform scripts/om-publish.sh (R/om_storage.R): it writes the stores OM_STORE names
+# (OM_STORE=r2 once the S3 bucket is frozen), lists what would go unless PMTILES_PUBLISH=1, and never deletes.
+# until 2026-12 this chunk put the file at the ROOT of the S3 bucket with an S3 client package. that bucket is being
+# retired, and the bucket root is neither published by om-publish.sh nor served by the storage Worker, so the file
+# needs a prefix the Worker serves: name it in PMTILES_PREFIX (a folder under indicators/, for example).
+source("R/om_storage.R")
 
-d_aws <- read_csv(
-  '~/My Drive/private/ben_ben@ecoquants.com_console.aws.amazon.com_accessKeys.csv') |> 
-  clean_names()
-Sys.setenv(
-  "AWS_ACCESS_KEY_ID"     = d_aws$access_key_id,
-  "AWS_SECRET_ACCESS_KEY" = d_aws$secret_access_key,
-  "AWS_DEFAULT_REGION"    = "us-east-1")
-bucket <- "oceanmetrics.io-public"
+pmt_prefix <- Sys.getenv("PMTILES_PREFIX")
+pmt_really <- Sys.getenv("PMTILES_PUBLISH") == "1"
+stopifnot("set PMTILES_PREFIX to the bucket prefix the PMTiles is published under" = nzchar(pmt_prefix))
 
-# load/reload aws.s3 to read credentials
-# unloadNamespace("mapboxapi")
-unloadNamespace("aws.s3")
-librarian::shelf(
-  aws.s3,
-  quiet = T)
-# bucketlist()
+rc <- system2(om_publish_path(), om_publish_args(data_pmt, pmt_prefix, really = pmt_really))
+stopifnot(rc == 0)
 
-stopifnot(bucket_exists(bucket))
-
-o      <- basename(data_pmt)
-o_file <- data_pmt
-
-if (!object_exists(o, bucket))
-  put_object(o_file, o, bucket, multipart = T, verbose = F)
-
-# put_acl(o, bucket, acl = "public-read")
-# "The bucket does not allow ACLs"
-
-# check
-o_s3 <- glue("s3://{bucket}/{o}")
-object_exists(o_s3)
-# s3://oceanmetrics.io-public/indicators.pmtiles
-url_s3 <- glue("https://s3.us-east-1.amazonaws.com/{bucket}/{o}")
+# https://storage.oceanmetrics.io/<PMTILES_PREFIX>/indicators.pmtiles
+url_pmt <- om_storage_url(paste0(pmt_prefix, "/", basename(data_pmt)))
 ```
 
 ```{r pmtiles_viewer}
-url_pmview <- glue("https://pmtiles.io/#url={url_s3}")
+url_pmview <- glue("https://pmtiles.io/#url={url_pmt}")
 browseURL(url_pmview)
 ```
 
@@ -645,7 +626,7 @@ librarian::shelf(
 pmtiles <- "https://s3.us-west-2.amazonaws.com/pmtiles.navigator.protectedseas/lfp3_fill.pmtiles"
 lyr <- "lfp3_fill"
 
-pmtiles <- url_s3
+pmtiles <- url_pmt
 lyr <- "indicators"
 
 
