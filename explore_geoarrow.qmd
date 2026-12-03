@@ -58,12 +58,21 @@ open_dataset(nc_pq) |>
   mapView(layer.name = "A counties")
 ```
 
-## Setup S3 AWS Bucket
+## Where the remote copy lives
+
+Until December 2026 this notebook pushed `nc.parquet` to the root of the Ocean Metrics AWS S3 bucket with the `aws.s3`
+package and read it back from there. That bucket is retired. The public files of Ocean Metrics now live in Cloudflare
+R2 behind `https://storage.oceanmetrics.io`, which serves named prefixes only (never the bucket root) and is written by
+one publisher, `scripts/om-publish.sh` of `oceanmetrics/platform` (see `R/om_storage.R`), not by a notebook.
+
+The sample is small and is committed in this repository (`data/geoarrow/nc.parquet`), so the remote copy read below is
+the one GitHub Pages serves beside the rendered notebooks. It answers `Range` requests and sends
+`Access-Control-Allow-Origin: *`, which is all a Parquet reader in R or in the browser needs.
+
+### For the record: what the S3 bucket needed (retired)
 
 - [aws.s3: README](https://cran.r-project.org/web/packages/aws.s3/readme/README.html)
 - [Using Amazon S3 with R – Notes from a data witch](https://blog.djnavarro.net/posts/2022-03-17_using-aws-s3-in-r/#accounts-and-credentials)
-
-<https://us-east-1.console.aws.amazon.com/s3/buckets/oceanmetrics.io-public>
 
 Bucket policy for public read access:
 
@@ -106,66 +115,21 @@ Policy for Cross-origin resource sharing (CORS):
 ]
 ```
 
-## Push parquet to S3
+## Read parquet over HTTP
 
 ```{r}
-#| label: push-aws
-
-stopifnot(arrow_with_s3())
-
-librarian::shelf(
-  glue, janitor, readr, tibble,
-  quiet = T)
-options(readr.show_col_types = F)
-
-d_aws <- read_csv(
-  '/Users/bbest/Library/CloudStorage/GoogleDrive-ben@ecoquants.com/My Drive/private/ben_ben@ecoquants.com_console.aws.amazon.com_accessKeys.csv') |> 
-  clean_names()
-Sys.setenv(
-  "AWS_ACCESS_KEY_ID"     = d_aws$access_key_id,
-  "AWS_SECRET_ACCESS_KEY" = d_aws$secret_access_key,
-  "AWS_DEFAULT_REGION"    = "us-east-1")
-bucket <- "oceanmetrics.io-public"
-
-# load/reload aws.s3 to read credentials
-unloadNamespace("aws.s3")
-librarian::shelf(
-  aws.s3,
-  quiet = T)
-# bucketlist()
-
-stopifnot(bucket_exists(bucket))
-stopifnot(exists("nc_pq"))
-
-o      <- basename(nc_pq)
-o_file <- nc_pq
-
-if (!object_exists(o, bucket))
-  put_object(o_file, o, bucket)
-
-# put_acl(o, bucket, acl = "public-read")
-# "The bucket does not allow ACLs"
-
-# check
-o_s3 <- glue("s3://{bucket}/{o}")
-object_exists(o_s3)
-```
-
-## Read parquet from S3
-
-```{r}
-#| label: read-s3
+#| label: read-remote
 
 # standalone R chunk
 
 librarian::shelf(
-  arrow, dplyr, geoarrow, glue, mapview, sf,
+  arrow, dplyr, geoarrow, mapview, sf,
   quiet = T)
 
-bucket <- "oceanmetrics.io-public"
-obj    <- "nc.parquet"
+# the copy served with the rendered notebooks (GitHub Pages)
+url_pq <- "https://oceanmetrics.io/workflows/data/geoarrow/nc.parquet"
 
-open_dataset(glue("s3://{bucket}/{obj}")) |>
+read_parquet(url_pq, as_data_frame = F) |>
   filter(startsWith(NAME, "A")) |>
   select(NAME, geom) |>
   st_as_sf() |>
@@ -185,7 +149,7 @@ nc_a_local = ncdb.query("SELECT * EXCLUDE (geom) FROM nc WHERE NAME LIKE 'A%';")
 Inputs.table(nc_a_local)
 ```
 
-### Read remote S3
+### Read remote (HTTP)
 
 ```{ojs}
 //| eval: true
@@ -212,7 +176,7 @@ Inputs.table(db_settings)
 ```
 
 ```{ojs}
-pq = 'https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/nc.parquet';
+pq = 'https://oceanmetrics.io/workflows/data/geoarrow/nc.parquet';
 
 nc_flds = db.query(`DESCRIBE SELECT * FROM '` + pq + `';`)
 Inputs.table(nc_flds)

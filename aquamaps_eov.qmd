@@ -39,6 +39,7 @@ om:
 librarian::shelf(
   DBI, dplyr, duckdb, ggplot2, glue, jsonlite, knitr, readr, scales,
   stringr, terra, tibble, tidyr, tidyterra, quiet = T)
+source("R/om_storage.R")   # the storage host and the publisher: the one place that names them
 source("R/eov_share.R")
 
 # flags (environment, all optional) ----
@@ -62,8 +63,7 @@ stopifnot(scheme %in% c("ohi", "mst_v1"), q_score > 0, q_score <= 1)
 seeds     <- eov_seeds()
 n_seed    <- nrow(seeds)
 n_eov_all <- length(eov_keys())
-url_pub   <- "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public"
-url_prod  <- glue("{url_pub}/atlas/aquamaps_eov")
+url_prod  <- om_storage_url("atlas/aquamaps_eov")          # on https://storage.oceanmetrics.io (R/om_storage.R)
 ```
 
 # Overview {#sec-overview}
@@ -143,7 +143,7 @@ lists what is published.
 
 ```{r}
 #| label: tbl-outputs
-#| tbl-cap: "Files of the product, as staged and mirrored to s3://oceanmetrics.io-public/atlas/aquamaps_eov/."
+#| tbl-cap: "Files of the product, as staged and published at https://storage.oceanmetrics.io/atlas/aquamaps_eov/."
 
 bands_txt <- paste(seq_along(eov_bands()), eov_bands(), collapse = ", ")
 outputs <- tribble(
@@ -923,7 +923,7 @@ am_code  <- tryCatch(
 if (!identical(am_code, "200")) am_tpl <- "https://www.aquamaps.org/"       # no species page: the home page
 
 # registry of aquamaps_native (aphia_id -> sp_key); empty when offline ----
-reg_rel <- glue("read_parquet('{url_pub}/atlas/aquamaps_native/registry.parquet')")
+reg_rel <- glue("read_parquet('{om_storage_url('atlas/aquamaps_native/registry.parquet')}')")
 reg_ok  <- tryCatch({
   invisible(run("INSTALL httpfs")); invisible(run("LOAD httpfs"))
   dbGetQuery(con, glue("SELECT count(*) AS n FROM {reg_rel}"))$n > 0
@@ -1073,8 +1073,10 @@ if (verify_n > 0) {
     invisible(run("INSTALL httpfs")); invisible(run("LOAD httpfs"))
     reg <- dbGetQuery(con, glue("
       SELECT mdl_key, cog_url_005
-      FROM read_parquet('{url_pub}/atlas/aquamaps_native/registry.parquet')
+      FROM read_parquet('{om_storage_url('atlas/aquamaps_native/registry.parquet')}')
       WHERE cog_url_005 IS NOT NULL"))
+    # the registry's rows were written with urls of the retired S3 bucket: same keys, read on the storage host
+    reg$cog_url_005 <- om_storage_rebase(reg$cog_url_005)
     cand <- am_map |> inner_join(reg, by = "mdl_key")
     set.seed(42)
     smp <- cand[sample(nrow(cand), min(verify_n, nrow(cand))), ]
@@ -1124,15 +1126,17 @@ equality is tested against the floor of the partition value.
 
 Uploading is the only side effect of the notebook. It runs only with `EOV_S3=1` (and never in a
 test run; `EOV_S3=dry` lists what would be sent and writes nothing) and goes through
-`oceanmetrics/platform` `scripts/om-publish.sh` (`OM_PUBLISH`, else a platform checkout beside this repo): both
-stores, R2 then S3, **never a delete**. Until 2026-10-23 this chunk mirrored the staging directory with
+`oceanmetrics/platform` `scripts/om-publish.sh` (`OM_PUBLISH`, else a platform checkout beside this repo): the stores
+`OM_STORE` names (`OM_STORE=r2` once the S3 bucket is frozen; unset, R2 then S3), **never a delete**. Until 2026-10-23 this chunk mirrored the staging directory with
 `aws s3 sync --delete`, which would remove from the bucket whatever the run no longer wrote; it now sends an explicit
 list of files, the regular files of the staging directory (`eov_publish_files()`: no hidden file, partial or backup),
 as a folder of symlinks, and deletes nothing. A file that an earlier version published and this one no longer writes
 stays in the bucket (no reader links to it from the new `collection.json`) until a reviewed prune, which is a
 separate `rclone delete --dry-run` and never part of this notebook. An object that is overwritten is first copied on R2
 to `atlas/_history/<date>/aquamaps_eov/`. The Items go up before `collection.json`, which goes last. The chunk then
-reads `collection.json` back through the public URL and compares it with the local file.
+reads `collection.json` back from the storage host (`https://storage.oceanmetrics.io`, the only host any chunk reads
+the bucket on) and compares it with the local file; the host caches a JSON for up to 60 seconds, so `eov_read_back()`
+repeats the read before it gives up.
 
 ```{r}
 #| label: upload
@@ -1145,10 +1149,9 @@ if (do_s3) {
   unlink(stage_pub, recursive = T)                       # symlinks only; the product stays
   stopifnot(rc == 0)
   if (s3_mode == "1") {
-    remote <- read_json(glue("{url_prod}/collection.json"))
-    local  <- read_json(file.path(dir_out, "collection.json"))
-    cat("read back collection.json identical to staged:", identical(remote, local), "\n")
-    stopifnot(identical(remote, local))
+    same <- eov_read_back(glue("{url_prod}/collection.json"), file.path(dir_out, "collection.json"))
+    cat("read back collection.json identical to staged:", same, "\n")
+    stopifnot(same)
   }
 } else {
   cat("skipped (EOV_S3 unset)\n")
@@ -1345,7 +1348,7 @@ quantile), `EOV_BATCH_ROWS` (rows per batch), `EOV_CELL_SPECIES` (the cell to sp
 #| eval: false
 
 librarian::shelf(rstac, terra, duckdb, quiet = T)
-base <- "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov"
+base <- "https://storage.oceanmetrics.io/atlas/aquamaps_eov"
 
 # one layer: the item names the COG and the band
 item <- read_stac(paste0(base, "/items/fish_risk.json"))
@@ -1371,7 +1374,7 @@ position, so one small file and, thanks to the sorted `cell_id` statistics, one 
 #| eval: false
 
 librarian::shelf(duckdb, glue, quiet = T)
-base <- "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov"
+base <- "https://storage.oceanmetrics.io/atlas/aquamaps_eov"
 
 # the cell and tile of a point (global05: 7200 x 3600 cells of 0.05 degree, row-major from the top-left)
 lon <- -86.73; lat <- 21.62
@@ -1394,8 +1397,8 @@ The same query in the DuckDB shell:
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT s.scientific_name, s.eov, c.suit, s.redlist_code
-FROM read_parquet('https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov/cell_species/tile=954/data_0.parquet') c
-JOIN read_parquet('https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov/species.parquet') s USING (aphia_id)
+FROM read_parquet('https://storage.oceanmetrics.io/atlas/aquamaps_eov/cell_species/tile=954/data_0.parquet') c
+JOIN read_parquet('https://storage.oceanmetrics.io/atlas/aquamaps_eov/species.parquet') s USING (aphia_id)
 WHERE c.cell_id = 9844266
 ORDER BY c.suit DESC LIMIT 15;
 ```
@@ -1412,7 +1415,7 @@ scale, and `suit` is the rounded value).
 
 import pystac, rasterio
 
-base = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov"
+base = "https://storage.oceanmetrics.io/atlas/aquamaps_eov"
 col  = pystac.Collection.from_file(f"{base}/collection.json")
 item = pystac.Item.from_file(f"{base}/items/all_risk.json")
 cog  = item.assets["cog"]

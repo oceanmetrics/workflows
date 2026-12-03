@@ -2,7 +2,8 @@
 # rules of the AquaMaps EOV share product, as plain documented R functions.
 # sourced by aquamaps_eov.qmd and tested by tests/testthat/test-eov_share.R, so the
 # notebook calls the rules and the tests assert them (they cannot drift).
-# needs: glue, jsonlite, terra, digest (loaded by the callers, not here).
+# needs: glue, jsonlite, terra, digest (loaded by the callers, not here), and R/om_storage.R sourced by the caller
+# (the storage host, om_storage_url(), om_storage_rebase(), om_publish_path()): no url of the bucket is written here.
 # COG step: eov_cog_assets() calls the atlas pipeline (uv run <atlas>/pipeline/build.py cog-assets) after the score
 # COGs and their Items are written; the notebook writes the COGs (terra COG driver), this file holds the rule.
 # COG writer: eov_cog_write() writes EVERY GeoTIFF of the product (score_* and density_*) with NEAREST (or MODE)
@@ -455,7 +456,7 @@ cell_species_check <- function(file, con = NULL) {
 #' @param aquamaps_url template with `{sp_key}`
 species_lookup_sql <- function(
     taxa_tbl = "eov_taxa", vern_tbl = "spp.worms_vernacular",
-    registry = "read_parquet('https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_native/registry.parquet')",
+    registry = paste0("read_parquet('", om_storage_url("atlas/aquamaps_native/registry.parquet"), "')"),
     redlist_tbl = "spp.iucn_redlist",
     aquamaps_url = "https://www.aquamaps.org/preMap2.php?cache=1&SpecID={sp_key}") {
   url_sql <- gsub("\\{sp_key\\}", "' || sp_key || '", aquamaps_url)
@@ -702,7 +703,7 @@ eov_env_datetime <- function(month = "2019-10") {
 #' @param items character vector of item ids to link
 #' @param scheme,q weight scheme and score quantile (for the method text)
 #' @param updated ISO timestamp
-#' @param base_url public prefix of the product
+#' @param base_url public prefix of the product (on the storage host, [om_storage_url()])
 #' @param notebook_url rendered notebook (the method and the code)
 #' @param cell_species TRUE adds the `atlas:cell_species` field ([eov_cell_species_field()])
 #' @return list ready for [jsonlite::write_json()] with `auto_unbox = T`
@@ -713,7 +714,7 @@ stac_collection_eov <- function(
     scheme       = "ohi",
     q            = 0.99,
     updated      = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
-    base_url     = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov",
+    base_url     = om_storage_url("atlas/aquamaps_eov"),
     notebook_url = "https://oceanmetrics.io/workflows/aquamaps_eov.html",
     cell_species = FALSE) {
   lnk <- function(rel, href, type = "application/json", title = NULL) {
@@ -866,7 +867,7 @@ eov_cell_species_field <- function() {
 #' @param base_url public prefix of the product
 stac_item_eov <- function(
     eov, metric, version = "1.0.0", n_taxa = NA_integer_, q99 = NA_real_,
-    base_url = "https://s3.us-east-1.amazonaws.com/oceanmetrics.io-public/atlas/aquamaps_eov") {
+    base_url = om_storage_url("atlas/aquamaps_eov")) {
   stopifnot(eov %in% eov_levels(), metric %in% c("risk", "share"))
   id    <- paste0(eov, "_", metric)
   band  <- match(eov, eov_bands())
@@ -1013,7 +1014,7 @@ eov_cog_assets_args <- function(items, tif, atlas = Sys.getenv("ATLAS_DIR", "../
 #' Add the browser COG assets to the Items over a score COG
 #'
 #' Run after the COG and its Items are written, and BEFORE anything reads the COG's `file:size` or
-#' `file:checksum` (the pipeline rewrites the COG in place) and before the upload (`aws s3 sync` carries
+#' `file:checksum` (the pipeline rewrites the COG in place) and before the upload (om-publish.sh carries
 #' the `_3857.tif` copy). Needs `uv`, GDAL and the atlas checkout; see [eov_cog_assets_args()].
 #'
 #' @inheritParams eov_cog_assets_args
@@ -1095,9 +1096,9 @@ eov_publish_stage <- function(dir_out, files, stage = tempfile("eov-publish-")) 
 
 #' The arguments of om-publish.sh for the product
 #'
-#' Both stores (R2, then S3), never a delete; an overwritten object is copied to `atlas/_history/<date>/aquamaps_eov/`
-#' on R2 first; the Items and then `collection.json` go last, so a reader never follows a link to a file that is not
-#' there yet.
+#' The stores `OM_STORE` names (`r2` once S3 is frozen; unset: R2, then S3), never a delete; an overwritten object is
+#' copied to `atlas/_history/<date>/aquamaps_eov/` on R2 first; the Items and then `collection.json` go last, so a
+#' reader never follows a link to a file that is not there yet.
 #'
 #' @param stage the folder from [eov_publish_stage()]
 #' @param really `FALSE`: a dry run (listings only)
@@ -1107,12 +1108,27 @@ eov_publish_args <- function(stage, really = TRUE, prefix = "atlas/aquamaps_eov"
     "--last", "items/*", "--last", "collection.json", shQuote(stage), prefix)
 }
 
-#' om-publish.sh: OM_PUBLISH, else a platform checkout beside this repo, else ~/Github/oceanmetrics/platform
-eov_publish_path <- function() {
-  env <- Sys.getenv("OM_PUBLISH")
-  cand <- c(if (nzchar(env)) env, "../platform/scripts/om-publish.sh",
-            file.path(Sys.getenv("HOME"), "Github/oceanmetrics/platform/scripts/om-publish.sh"))
-  cand <- cand[file.exists(cand)]
-  if (!length(cand)) stop("om-publish.sh not found (set OM_PUBLISH to oceanmetrics/platform scripts/om-publish.sh)")
-  normalizePath(cand[1])
+#' om-publish.sh: [om_publish_path()] (R/om_storage.R), kept under this name for the notebook
+eov_publish_path <- function() om_publish_path()
+
+#' Read a published JSON back and compare it with the staged file
+#'
+#' The storage host answers a JSON from the edge cache for up to 60 seconds, so the first read after an upload can
+#' be the copy it replaced: the read is repeated until the two are identical or the tries run out.
+#'
+#' @param url public URL of the JSON
+#' @param local path of the staged file
+#' @param tries number of reads (at least 1)
+#' @param wait seconds between two reads
+#' @param read function(url) returning the parsed JSON (a test passes a fake)
+#' @return `TRUE` when a read was identical to the staged file, else `FALSE`
+eov_read_back <- function(url, local, tries = 5L, wait = 20, read = jsonlite::read_json) {
+  stopifnot(tries >= 1, file.exists(local))
+  want <- jsonlite::read_json(local)
+  for (k in seq_len(tries)) {
+    got <- tryCatch(read(url), error = \(e) NULL)
+    if (identical(got, want)) return(TRUE)
+    if (k < tries) Sys.sleep(wait)
+  }
+  FALSE
 }

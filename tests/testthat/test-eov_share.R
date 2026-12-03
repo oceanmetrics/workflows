@@ -6,6 +6,7 @@ library(DBI)
 # locate and source the rules (works from the repo root or tests/testthat) ----
 .src <- c("R/eov_share.R", "../../R/eov_share.R")
 .src <- .src[file.exists(.src)][1]
+source(file.path(dirname(.src), "om_storage.R"))   # the storage host and the publisher, which the defaults below use
 source(.src)
 
 new_con <- function() DBI::dbConnect(duckdb::duckdb())
@@ -821,4 +822,38 @@ test_that("publish: the script runs against the fake aws and rclone of platform,
   up <- Filter(function(c) !is.null(c$files), calls)
   expect_equal(lapply(up, \(c) sort(c$files)), list("score_risk.tif", "items/a.json", "collection.json"))
   expect_true(any(grepl("dry run", out)))
+})
+
+# storage host ----
+test_that("storage: the STAC builders and the registry default write and read the storage host, never S3", {
+  # regression: base_url and the registry default were path-style urls of the S3 bucket, which is being deleted
+  base <- "https://storage.oceanmetrics.io/atlas/aquamaps_eov"
+  col  <- stac_collection_eov(items = c("fish_risk", "all_risk"))
+  self <- Filter(\(l) l$rel == "self", col$links)
+  expect_equal(self[[1]]$href, paste0(base, "/collection.json"))
+  itm  <- stac_item_eov("fish", "risk")
+  txt  <- paste(jsonlite::toJSON(col, auto_unbox = T, null = "null"), jsonlite::toJSON(itm, auto_unbox = T, null = "null"))
+  expect_false(grepl("amazonaws\\.com|oceanmetrics\\.io-public|s3://", txt))
+  expect_equal(eval(formals(stac_collection_eov)$base_url), base)
+  expect_equal(eval(formals(stac_item_eov)$base_url), base)
+  expect_equal(eval(formals(species_lookup_sql)$registry),
+               "read_parquet('https://storage.oceanmetrics.io/atlas/aquamaps_native/registry.parquet')")
+  expect_match(as.character(species_lookup_sql()), "FROM read_parquet('https://storage.oceanmetrics.io/atlas/aquamaps_native/registry.parquet')",
+               fixed = T)
+})
+
+test_that("publish: the read-back repeats past a stale cached copy and reports a copy that never matches", {
+  f <- tempfile(fileext = ".json")
+  jsonlite::write_json(list(id = "aquamaps_eov", version = "1.0.1"), f, auto_unbox = T)
+  new <- jsonlite::read_json(f); old <- list(id = "aquamaps_eov", version = "1.0.0")
+  n <- 0
+  # the storage host caches a JSON for up to 60 s: the first two reads are the copy that was replaced
+  stale_twice <- function(url) { n <<- n + 1; if (n <= 2) old else new }
+  expect_true(eov_read_back("https://storage.oceanmetrics.io/x.json", f, tries = 5, wait = 0, read = stale_twice))
+  expect_equal(n, 3)
+  n <- 0
+  expect_false(eov_read_back("u", f, tries = 3, wait = 0, read = \(url) { n <<- n + 1; old }))
+  expect_equal(n, 3)
+  expect_false(eov_read_back("u", f, tries = 2, wait = 0, read = \(url) stop("offline")))
+  expect_true(eov_read_back("u", f, tries = 1, wait = 0, read = \(url) new))
 })
